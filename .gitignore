@@ -1,0 +1,60 @@
+# Data files (large, not needed for deployment)
+BankChurners.csv.xls
+X_train_cleaned.csv
+X_test_cleaned.csv
+y_train.csv
+y_test.csv
+
+# Development files
+check_logic.py
+check_nb.py
+read_nb.py
+test_pipeline.py
+train_model.py
+create_svm_model.py
+Copy_of_DC_Project.ipynb
+my edited project.ipynb
+What was done
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+pip-log.txt
+pip-delete-this-directory.txt
+.tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.log
+.git
+.mypy_cache
+.pytest_cache
+.hypothesis
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
