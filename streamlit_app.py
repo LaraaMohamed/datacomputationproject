@@ -1,3 +1,5 @@
+import csv
+import io
 import joblib
 import numpy as np
 import pandas as pd
@@ -58,6 +60,44 @@ CARD_ORDER = ["Blue", "Silver", "Gold", "Platinum"]
 
 TARGET_LABELS = {0: "Existing Customer", 1: "Attrited Customer"}
 PCA_COMPONENTS = 13
+
+RAW_INPUT_ORDER = [
+    "Customer_Age",
+    "Gender",
+    "Dependent_count",
+    "Education_Level",
+    "Marital_Status",
+    "Income_Category",
+    "Card_Category",
+    "Months_on_book",
+    "Total_Relationship_Count",
+    "Months_Inactive_12_mon",
+    "Contacts_Count_12_mon",
+    "Credit_Limit",
+    "Total_Revolving_Bal",
+    "Avg_Open_To_Buy",
+    "Total_Amt_Chng_Q4_Q1",
+    "Total_Trans_Amt",
+    "Total_Trans_Ct",
+    "Total_Ct_Chng_Q4_Q1",
+    "Avg_Utilization_Ratio",
+]
+
+CSV_INPUT_HELP = (
+    "Paste a single comma-separated row with the raw customer fields in this order:\n"
+    f"{', '.join(RAW_INPUT_ORDER)}\n"
+    "You can also include the derived fields `Trans_Amt_per_Ct` and `Activity_Ratio` at the end, and they will be ignored."
+)
+
+INTEGER_SCALAR_COLS = {
+    "Customer_Age",
+    "Dependent_count",
+    "Months_on_book",
+    "Total_Relationship_Count",
+    "Months_Inactive_12_mon",
+    "Contacts_Count_12_mon",
+    "Total_Trans_Ct",
+}
 
 
 class OutlierWinsorizer(BaseEstimator, TransformerMixin):
@@ -217,6 +257,59 @@ def make_prediction(input_data: dict) -> tuple[int, float]:
     return int(prediction), proba
 
 
+def _looks_like_header(row: list[str]) -> bool:
+    normalized = [cell.strip().lower() for cell in row if cell.strip()]
+    if not normalized:
+        return False
+    return any(field.lower() in normalized for field in RAW_INPUT_ORDER)
+
+
+def _coerce_csv_value(col: str, raw_value: str):
+    value = raw_value.strip()
+    if value == "":
+        raise ValueError(f"Missing value for {col}.")
+    if col in INTEGER_SCALAR_COLS:
+        return int(float(value))
+    if col in {
+        "Credit_Limit",
+        "Total_Revolving_Bal",
+        "Avg_Open_To_Buy",
+        "Total_Amt_Chng_Q4_Q1",
+        "Total_Trans_Amt",
+        "Total_Ct_Chng_Q4_Q1",
+        "Avg_Utilization_Ratio",
+    }:
+        return float(value)
+    return value
+
+
+def parse_csv_input(csv_text: str) -> dict:
+    reader = csv.reader(io.StringIO(csv_text.strip()))
+    rows = [row for row in reader if any(cell.strip() for cell in row)]
+    if not rows:
+        raise ValueError("No CSV data found.")
+
+    if _looks_like_header(rows[0]):
+        rows = rows[1:]
+    if not rows:
+        raise ValueError("No data rows found after the header.")
+
+    row = rows[0]
+    if row and row[0].strip() == "":
+        row = row[1:]
+
+    if len(row) == len(RAW_INPUT_ORDER) + 2:
+        row = row[: len(RAW_INPUT_ORDER)]
+
+    if len(row) != len(RAW_INPUT_ORDER):
+        raise ValueError(
+            f"Expected {len(RAW_INPUT_ORDER)} values in the CSV row, got {len(row)}. "
+            "Use the raw feature order from the app help text."
+        )
+
+    return {col: _coerce_csv_value(col, value) for col, value in zip(RAW_INPUT_ORDER, row)}
+
+
 def main():
     st.set_page_config(page_title="Attrition SVM Predictor", page_icon=":bar_chart:")
     st.title("Bank Customer Attrition Predictor")
@@ -224,61 +317,108 @@ def main():
         "Use the trained SVM model to predict whether a customer is likely to attrite based on their profile."
     )
 
+    input_method = st.radio(
+        "Input method",
+        ["Manual entry", "Paste CSV row"],
+        index=0,
+    )
+
+    csv_text = ""
+    uploaded_file = None
+
     with st.form(key="prediction_form"):
         st.subheader("Customer Profile")
-        col1, col2 = st.columns(2)
 
-        with col1:
-            customer_age = st.number_input("Customer Age", min_value=18, max_value=100, value=45)
-            dependent_count = st.number_input("Dependent count", min_value=0, max_value=10, value=1)
-            months_on_book = st.number_input("Months on book", min_value=0, max_value=120, value=35)
-            total_relationship_count = st.number_input(
-                "Total relationship count", min_value=0, max_value=15, value=5
+        if input_method == "Manual entry":
+            col1, col2 = st.columns(2)
+
+            with col1:
+                customer_age = st.number_input("Customer Age", min_value=18, max_value=100, value=45)
+                dependent_count = st.number_input("Dependent count", min_value=0, max_value=10, value=1)
+                months_on_book = st.number_input("Months on book", min_value=0, max_value=120, value=35)
+                total_relationship_count = st.number_input(
+                    "Total relationship count", min_value=0, max_value=15, value=5
+                )
+                months_inactive = st.number_input(
+                    "Months inactive in last 12 months", min_value=0, max_value=12, value=2
+                )
+                contacts_count = st.number_input(
+                    "Contacts count in last 12 months", min_value=0, max_value=50, value=2
+                )
+                credit_limit = st.number_input(
+                    "Credit limit", min_value=0.0, max_value=500000.0, value=10000.0, step=100.0)
+                total_revolving_bal = st.number_input(
+                    "Total revolving balance", min_value=0.0, max_value=100000.0, value=2000.0, step=50.0)
+
+            with col2:
+                avg_open_to_buy = st.number_input(
+                    "Avg open to buy", min_value=0.0, max_value=500000.0, value=8000.0, step=100.0
+                )
+                total_amt_chng_q4_q1 = st.number_input(
+                    "Total amount change Q4/Q1", min_value=0.0, max_value=10.0, value=1.2, step=0.01
+                )
+                total_trans_amt = st.number_input(
+                    "Total transaction amount", min_value=0.0, max_value=100000.0, value=5000.0, step=50.0
+                )
+                total_trans_ct = st.number_input(
+                    "Total transaction count", min_value=0, max_value=500, value=50
+                )
+                total_ct_chng_q4_q1 = st.number_input(
+                    "Total count change Q4/Q1", min_value=0.0, max_value=10.0, value=0.8, step=0.01
+                )
+                avg_utilization_ratio = st.number_input(
+                    "Avg utilization ratio", min_value=0.0, max_value=1.0, value=0.35, step=0.01
+                )
+                gender = st.selectbox("Gender", ["F", "M"])
+                education_level = st.selectbox("Education Level", EDUCATION_ORDER)
+                income_category = st.selectbox("Income Category", INCOME_ORDER)
+                card_category = st.selectbox("Card Category", CARD_ORDER)
+                marital_status = st.selectbox(
+                    "Marital Status", ["Married", "Single", "Divorced", "Unknown"]
+                )
+        else:
+            uploaded_file = st.file_uploader("Upload CSV file", type=["csv"])
+            csv_text = st.text_area("Paste comma-separated row", value="", help=CSV_INPUT_HELP, height=200)
+            st.markdown(
+                "**Expected raw feature order:** "
+                f"{', '.join(RAW_INPUT_ORDER)}"
             )
-            months_inactive = st.number_input("Months inactive in last 12 months", min_value=0, max_value=12, value=2)
-            contacts_count = st.number_input("Contacts count in last 12 months", min_value=0, max_value=50, value=2)
-            credit_limit = st.number_input("Credit limit", min_value=0.0, max_value=500000.0, value=10000.0, step=100.0)
-            total_revolving_bal = st.number_input("Total revolving balance", min_value=0.0, max_value=100000.0, value=2000.0, step=50.0)
-
-        with col2:
-            avg_open_to_buy = st.number_input("Avg open to buy", min_value=0.0, max_value=500000.0, value=8000.0, step=100.0)
-            total_amt_chng_q4_q1 = st.number_input("Total amount change Q4/Q1", min_value=0.0, max_value=10.0, value=1.2, step=0.01)
-            total_trans_amt = st.number_input("Total transaction amount", min_value=0.0, max_value=100000.0, value=5000.0, step=50.0)
-            total_trans_ct = st.number_input("Total transaction count", min_value=0, max_value=500, value=50)
-            total_ct_chng_q4_q1 = st.number_input("Total count change Q4/Q1", min_value=0.0, max_value=10.0, value=0.8, step=0.01)
-            avg_utilization_ratio = st.number_input("Avg utilization ratio", min_value=0.0, max_value=1.0, value=0.35, step=0.01)
-            gender = st.selectbox("Gender", ["F", "M"])
-            education_level = st.selectbox("Education Level", EDUCATION_ORDER)
-            income_category = st.selectbox("Income Category", INCOME_ORDER)
-            card_category = st.selectbox("Card Category", CARD_ORDER)
-            marital_status = st.selectbox("Marital Status", ["Married", "Single", "Divorced", "Unknown"])
+            st.markdown(
+                "You may also paste a row that includes `Trans_Amt_per_Ct` and `Activity_Ratio` as the final columns; they will be ignored."
+            )
 
         submit_button = st.form_submit_button("Predict Attrition")
 
     if submit_button:
-        input_data = {
-            "Customer_Age": customer_age,
-            "Dependent_count": dependent_count,
-            "Months_on_book": months_on_book,
-            "Total_Relationship_Count": total_relationship_count,
-            "Months_Inactive_12_mon": months_inactive,
-            "Contacts_Count_12_mon": contacts_count,
-            "Credit_Limit": credit_limit,
-            "Total_Revolving_Bal": total_revolving_bal,
-            "Avg_Open_To_Buy": avg_open_to_buy,
-            "Total_Amt_Chng_Q4_Q1": total_amt_chng_q4_q1,
-            "Total_Trans_Amt": total_trans_amt,
-            "Total_Trans_Ct": total_trans_ct,
-            "Total_Ct_Chng_Q4_Q1": total_ct_chng_q4_q1,
-            "Avg_Utilization_Ratio": avg_utilization_ratio,
-            "Gender": gender,
-            "Education_Level": education_level,
-            "Income_Category": income_category,
-            "Card_Category": card_category,
-            "Marital_Status": marital_status,
-        }
-
         try:
+            if input_method == "Manual entry":
+                input_data = {
+                    "Customer_Age": customer_age,
+                    "Dependent_count": dependent_count,
+                    "Months_on_book": months_on_book,
+                    "Total_Relationship_Count": total_relationship_count,
+                    "Months_Inactive_12_mon": months_inactive,
+                    "Contacts_Count_12_mon": contacts_count,
+                    "Credit_Limit": credit_limit,
+                    "Total_Revolving_Bal": total_revolving_bal,
+                    "Avg_Open_To_Buy": avg_open_to_buy,
+                    "Total_Amt_Chng_Q4_Q1": total_amt_chng_q4_q1,
+                    "Total_Trans_Amt": total_trans_amt,
+                    "Total_Trans_Ct": total_trans_ct,
+                    "Total_Ct_Chng_Q4_Q1": total_ct_chng_q4_q1,
+                    "Avg_Utilization_Ratio": avg_utilization_ratio,
+                    "Gender": gender,
+                    "Education_Level": education_level,
+                    "Income_Category": income_category,
+                    "Card_Category": card_category,
+                    "Marital_Status": marital_status,
+                }
+            else:
+                if uploaded_file is not None and not csv_text.strip():
+                    file_text = uploaded_file.getvalue().decode("utf-8")
+                    csv_text = file_text
+                input_data = parse_csv_input(csv_text)
+
             prediction, probability = make_prediction(input_data)
             st.success(f"Prediction: {TARGET_LABELS[prediction]}")
             st.info(f"Model confidence: {probability * 100:.1f}%")
